@@ -1,11 +1,16 @@
 from django.core.paginator import Paginator
 from django.db import connection
-from django.db.models import Count, Q
+from django.db.models import Count, Min, Q
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 from .models import Laptop
-from .services_topsis import KEBUTUHAN_CLUSTER_MAP, hitung_topsis_dinamis, get_laptop_image_url
+from .services_topsis import (
+    BOBOT_PRIORITAS,
+    KEBUTUHAN_CLUSTER_MAP,
+    get_laptop_image_url,
+    hitung_topsis_dinamis,
+)
 
 
 def halaman_utama(request):
@@ -87,33 +92,79 @@ def api_katalog_laptop(request):
 
 @require_GET
 def api_rekomendasi_laptop(request):
-    queryset = Laptop.objects.all()
+    base_qs = Laptop.objects.all()
 
     max_budget = request.GET.get('max_budget')
     if max_budget and max_budget.isdigit():
-        queryset = queryset.filter(price_idr__lte=float(max_budget))
-
-    kebutuhan = request.GET.get('kebutuhan')
-    if kebutuhan in KEBUTUHAN_CLUSTER_MAP:
-        queryset = queryset.filter(cluster_label=KEBUTUHAN_CLUSTER_MAP[kebutuhan])
+        base_qs = base_qs.filter(price_idr__lte=float(max_budget))
 
     min_ram = request.GET.get('min_ram')
     if min_ram and min_ram.isdigit():
-        queryset = queryset.filter(ram_gb__gte=int(min_ram))
+        base_qs = base_qs.filter(ram_gb__gte=int(min_ram))
 
     min_storage = request.GET.get('min_storage')
     if min_storage and min_storage.isdigit():
-        queryset = queryset.filter(storage_gb__gte=int(min_storage))
+        base_qs = base_qs.filter(storage_gb__gte=int(min_storage))
 
     brand = request.GET.get('brand')
     if brand:
-        queryset = queryset.filter(brand__iexact=brand)
+        base_qs = base_qs.filter(brand__iexact=brand)
+
+    kebutuhan = request.GET.get('kebutuhan')
+    target_cluster = KEBUTUHAN_CLUSTER_MAP.get(kebutuhan)
+    used_cluster = target_cluster or 'Semua Klaster'
+    fallback_used = False
+    fallback_notice = ''
+
+    if target_cluster:
+        queryset = base_qs.filter(cluster_label=target_cluster)
+        if not queryset.exists() and base_qs.exists():
+            # Fallback bertahap ke kelas di bawahnya jika anggaran di bawah harga minimum klaster target
+            fallback_order = {
+                'Tinggi': ['Menengah', 'Rendah'],
+                'Menengah': ['Rendah'],
+                'Rendah': [],
+            }
+            for alt_cluster in fallback_order.get(target_cluster, []):
+                alt_qs = base_qs.filter(cluster_label=alt_cluster)
+                if alt_qs.exists():
+                    queryset = alt_qs
+                    used_cluster = alt_cluster
+                    fallback_used = True
+                    break
+
+            if not fallback_used:
+                queryset = base_qs
+                used_cluster = 'Semua Klaster'
+                fallback_used = True
+
+            min_cluster_price = Laptop.objects.filter(cluster_label=target_cluster).aggregate(
+                min_p=Min('price_idr')
+            )['min_p']
+            min_price_str = f"Rp {min_cluster_price:,.0f}".replace(',', '.') if min_cluster_price else ''
+            budget_str = f"Rp {int(max_budget):,.0f}".replace(',', '.') if (max_budget and max_budget.isdigit()) else 'batas anggaran Anda'
+            fallback_notice = (
+                f"Unit resmi di Klaster {target_cluster} dalam dataset mulai dari {min_price_str}, "
+                f"sehingga belum ada unit Klaster {target_cluster} di bawah {budget_str}. "
+                f"Sebagai alternatif, berikut laptop terbaik dari Klaster {used_cluster} yang masuk anggaran Anda."
+            )
+    else:
+        queryset = base_qs
 
     prioritas = request.GET.get('prioritas', 'seimbang')
     limit = int(request.GET.get('limit', 12))
 
     total_kandidat = queryset.count()
     hasil_ranking = hitung_topsis_dinamis(queryset, prioritas=prioritas, top_n=limit)
+
+    w = BOBOT_PRIORITAS.get(prioritas, BOBOT_PRIORITAS['seimbang'])
+    active_weights = {
+        'harga': int(round(w[0] * 100)),
+        'cpu': int(round(w[1] * 100)),
+        'ram': int(round(w[2] * 100)),
+        'storage': int(round(w[3] * 100)),
+        'gpu': int(round(w[4] * 100)),
+    }
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -136,11 +187,15 @@ def api_rekomendasi_laptop(request):
         'filter_applied': {
             'max_budget': max_budget,
             'kebutuhan': kebutuhan,
-            'mapped_cluster': KEBUTUHAN_CLUSTER_MAP.get(kebutuhan, 'Semua Klaster'),
+            'mapped_cluster': used_cluster,
+            'target_cluster': target_cluster or 'Semua Klaster',
             'min_ram': min_ram,
             'min_storage': min_storage,
             'prioritas': prioritas,
         },
+        'fallback_used': fallback_used,
+        'fallback_notice': fallback_notice,
+        'active_weights': active_weights,
         'total_kandidat_ditemukan': total_kandidat,
         'jumlah_ditampilkan': len(hasil_ranking),
         'rekomendasi': hasil_ranking
@@ -201,8 +256,8 @@ def api_filter_options(request):
 
     prioritas_options = [
         {'kode': 'seimbang', 'label': 'Seimbang (Harga 30% : Spesifikasi 70%)'},
-        {'kode': 'performa', 'label': 'Prioritas Performa Tinggi (Harga 15% : Spesifikasi 85%)'},
-        {'kode': 'hemat', 'label': 'Prioritas Hemat Anggaran (Harga 45% : Spesifikasi 55%)'},
+        {'kode': 'performa', 'label': 'Prioritas Performa Tinggi (Harga 10% : Spesifikasi 90%)'},
+        {'kode': 'hemat', 'label': 'Prioritas Hemat Anggaran (Harga 60% : Spesifikasi 40%)'},
     ]
 
     return JsonResponse({

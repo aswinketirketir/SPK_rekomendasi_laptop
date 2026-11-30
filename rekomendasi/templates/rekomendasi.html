@@ -86,6 +86,36 @@
     font-size: 1rem;
     margin-bottom: 6px;
   }
+  .info-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 18px;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    border: 1px solid #bfdbfe;
+    color: var(--accent-hover);
+    font-size: 0.88rem;
+    line-height: 1.5;
+    margin-bottom: 20px;
+  }
+  .weights-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-bottom: 20px;
+  }
+  .weights-strip strong {
+    color: var(--ink);
+  }
 
   @media (max-width: 900px) {
     .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -235,7 +265,10 @@
     });
   }
 
+  let hasCalculated = false;
+
   async function fetchRecommendations() {
+    hasCalculated = true;
     const area = document.getElementById('recommendationArea');
     const statusText = document.getElementById('statusText');
 
@@ -265,6 +298,25 @@
       return;
     }
 
+    const fallbackHtml = data.fallback_used && data.fallback_notice
+      ? `
+        <div class="info-banner" role="status">
+          <i data-lucide="info" style="width:18px;height:18px;flex-shrink:0;margin-top:2px;"></i>
+          <div>${data.fallback_notice}</div>
+        </div>
+      `
+      : '';
+
+    const w = data.active_weights;
+    const weightsHtml = w
+      ? `
+        <div class="weights-strip">
+          <span><strong>Bobot Aktif TOPSIS:</strong> Harga ${w.harga}% &bull; CPU ${w.cpu}% &bull; GPU ${w.gpu}% &bull; RAM ${w.ram}% &bull; Storage ${w.storage}%</span>
+          <span class="mono">Klaster: ${data.filter_applied.mapped_cluster}</span>
+        </div>
+      `
+      : '';
+
     const cardsHtml = data.rekomendasi
       .map((item) => {
         const pct = (item.dynamic_score * 100).toFixed(1) + '%';
@@ -272,7 +324,7 @@
       })
       .join('');
 
-    area.innerHTML = `<div class="grid-4">${cardsHtml}</div>`;
+    area.innerHTML = `${fallbackHtml}${weightsHtml}<div class="grid-4">${cardsHtml}</div>`;
     lucide.createIcons();
   }
 
@@ -281,7 +333,12 @@
     fetchRecommendations();
   });
 
+  document.getElementById('prioritas').addEventListener('change', () => {
+    if (hasCalculated) fetchRecommendations();
+  });
+
   document.getElementById('resetBtn').addEventListener('click', () => {
+    hasCalculated = false;
     budgetInput.value = '15.000.000';
     document.getElementById('kebutuhan').value = '';
     document.getElementById('brand').value = '';

@@ -1,6 +1,9 @@
 import numpy as np
 
 KEBUTUHAN_CLUSTER_MAP = {
+    'ringan': 'Rendah',
+    'menengah': 'Menengah',
+    'berat': 'Tinggi',
     'K01': 'Rendah',
     'K02': 'Menengah',
     'K03': 'Tinggi',
@@ -9,8 +12,8 @@ KEBUTUHAN_CLUSTER_MAP = {
 
 BOBOT_PRIORITAS = {
     'seimbang': np.array([0.30, 0.25, 0.15, 0.10, 0.20]),
-    'performa': np.array([0.15, 0.30, 0.20, 0.10, 0.25]),
-    'hemat':    np.array([0.45, 0.20, 0.15, 0.10, 0.10]),
+    'performa': np.array([0.10, 0.35, 0.15, 0.05, 0.35]),
+    'hemat':    np.array([0.60, 0.15, 0.10, 0.05, 0.10]),
 }
 
 
