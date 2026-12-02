@@ -23,6 +23,7 @@ class Laptop(models.Model):
     ranking = models.IntegerField(default=0)
 
     class Meta:
+        managed = False
         db_table = 'rekomendasi_laptop'
         ordering = ['ranking', 'id']
 
